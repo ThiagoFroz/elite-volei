@@ -15,10 +15,16 @@ import {
   Plus,
   Snowflake,
   Play,
+  Link2,
+  Unlink2,
+  Undo2,
 } from 'lucide-react';
 import {
   formDuplaFromList,
   resolveDuplasMatch,
+  fixTwoPlayersInList,
+  splitFixedPairInList,
+  putFixedPairOnCourt,
   formQuartetFromSelection,
   resolveQuartetoMatch,
   detectCrossCourtConflicts,
@@ -38,9 +44,15 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [activeTab, setActiveTab] = useState('dupla'); // 'dupla' | 'quarteto'
 
+  // Histórico de 1 passo para Desfazer última vitória
+  const [lastDuplasState, setLastDuplasState] = useState(null);
+  const [lastQuartetoState, setLastQuartetoState] = useState(null);
+
   // Inputs Dupla
   const [duplaNameInput, setDuplaNameInput] = useState('');
   const [selectedDuplaPartner, setSelectedDuplaPartner] = useState('');
+  const [fixFirstId, setFixFirstId] = useState('');
+  const [fixSecondId, setFixSecondId] = useState('');
   const [newDuplaRule, setNewDuplaRule] = useState('');
 
   // Inputs Quarteto
@@ -115,12 +127,26 @@ export default function App() {
   };
 
   // ==================== AÇÕES DUPLA ====================
+  const handleDuplasVictory = (side) => {
+    setLastDuplasState(structuredClone(state.duplas));
+    updateDuplas(resolveDuplasMatch(state.duplas, side));
+  };
+
+  const handleUndoDuplas = () => {
+    if (!lastDuplasState) return;
+    if (!window.confirm('Desfazer a última vitória registrada na Dupla?')) return;
+    const restored = lastDuplasState;
+    setLastDuplasState(null);
+    updateDuplas(restored);
+  };
+
   const addDuplaPlayer = (e) => {
     e.preventDefault();
     if (!duplaNameInput.trim()) return;
     const next = structuredClone(state.duplas);
     next.playersList.push({
       id: crypto.randomUUID(),
+      type: 'solo',
       name: duplaNameInput.trim(),
       games: 0,
       joinedAt: Date.now(),
@@ -129,7 +155,34 @@ export default function App() {
     updateDuplas(next);
   };
 
+  const handleFixPair = () => {
+    if (!fixFirstId || !fixSecondId || fixFirstId === fixSecondId) return;
+    updateDuplas(fixTwoPlayersInList(state.duplas, fixFirstId, fixSecondId));
+    setFixFirstId('');
+    setFixSecondId('');
+  };
+
+  const handleSplitPair = (pair) => {
+    if (!window.confirm(`Separar a dupla fixa "${pair.name}" em dois nomes individuais?`)) return;
+    updateDuplas(splitFixedPairInList(state.duplas, pair.id));
+  };
+
   const editDuplaPlayer = (player) => {
+    if (player.type === 'pair') {
+      const p1 = window.prompt('Editar nome do jogador 1:', player.p1);
+      if (!p1 || !p1.trim()) return;
+      const p2 = window.prompt('Editar nome do jogador 2:', player.p2);
+      if (!p2 || !p2.trim()) return;
+      const next = structuredClone(state.duplas);
+      const target = next.playersList.find((p) => p.id === player.id);
+      if (target) {
+        target.p1 = p1.trim();
+        target.p2 = p2.trim();
+        target.name = `${target.p1} & ${target.p2}`;
+      }
+      updateDuplas(next);
+      return;
+    }
     const edited = window.prompt('Editar nome do jogador:', player.name);
     if (!edited || !edited.trim()) return;
     const next = structuredClone(state.duplas);
@@ -150,12 +203,19 @@ export default function App() {
     if (!window.confirm(`Mover "${player.name}" para Congelados?`)) return;
     const next = structuredClone(state.duplas);
     next.playersList = next.playersList.filter((p) => p.id !== player.id);
-    next.frozen.push({
-      id: crypto.randomUUID(),
-      name: player.name,
-      games: player.games || 0,
-      frozenAt: Date.now(),
-    });
+    if (player.type === 'pair') {
+      next.frozen.push(
+        { id: crypto.randomUUID(), name: player.p1, games: player.games || 0, frozenAt: Date.now() },
+        { id: crypto.randomUUID(), name: player.p2, games: player.games || 0, frozenAt: Date.now() + 1 }
+      );
+    } else {
+      next.frozen.push({
+        id: crypto.randomUUID(),
+        name: player.name,
+        games: player.games || 0,
+        frozenAt: Date.now(),
+      });
+    }
     if (selectedDuplaPartner === player.id) setSelectedDuplaPartner('');
     updateDuplas(next);
   };
@@ -166,6 +226,7 @@ export default function App() {
     next.frozen = next.frozen.filter((f) => f.id !== person.id);
     next.playersList.push({
       id: crypto.randomUUID(),
+      type: 'solo',
       name: person.name,
       games: person.games || 0,
       joinedAt: Date.now(),
@@ -179,6 +240,7 @@ export default function App() {
     next.frozen.forEach((person, idx) => {
       next.playersList.push({
         id: crypto.randomUUID(),
+        type: 'solo',
         name: person.name,
         games: person.games || 0,
         joinedAt: Date.now() + idx,
@@ -240,6 +302,19 @@ export default function App() {
   };
 
   // ==================== AÇÕES QUARTETO ====================
+  const handleQuartetoVictory = (side) => {
+    setLastQuartetoState(structuredClone(state.quarteto));
+    updateQuarteto(resolveQuartetoMatch(state.quarteto, side));
+  };
+
+  const handleUndoQuarteto = () => {
+    if (!lastQuartetoState) return;
+    if (!window.confirm('Desfazer a última vitória registrada no Quarteto?')) return;
+    const restored = lastQuartetoState;
+    setLastQuartetoState(null);
+    updateQuarteto(restored);
+  };
+
   const addQuartetPlayer = (e) => {
     e.preventDefault();
     if (!playerNameInput.trim()) return;
@@ -387,7 +462,8 @@ export default function App() {
 
   const needsDuplaSlot = !state.duplas.teamA || !state.duplas.teamB;
   const needsQuartetSlot = !state.quarteto.teamA || !state.quarteto.teamB;
-  const firstDuplaPlayer = state.duplas.playersList[0] || null;
+  const firstDuplaItem = state.duplas.playersList[0] || null;
+  const soloPlayersForFixing = state.duplas.playersList.filter((p) => p.type !== 'pair');
   const firstQuartetWoman = state.quarteto.womenQueue[0] || null;
 
   return (
@@ -462,6 +538,16 @@ export default function App() {
         {/* ==================== SESSÃO: DUPLA ==================== */}
         {activeTab === 'dupla' && (
           <section className="space-y-4">
+            {/* Botão Desfazer última vitória (Dupla) */}
+            {isAdmin && lastDuplasState && (
+              <button
+                onClick={handleUndoDuplas}
+                className="w-full py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-amber-500/40 text-amber-300 font-bold text-xs flex items-center justify-center gap-2"
+              >
+                <Undo2 className="w-4 h-4" /> Desfazer última vitória (Voltar)
+              </button>
+            )}
+
             {/* Em Quadra */}
             <div className="grid grid-cols-2 gap-3">
               {['A', 'B'].map((side) => {
@@ -481,7 +567,7 @@ export default function App() {
                     {isAdmin && pair && (
                       <div className="flex gap-1.5 pt-1">
                         <button
-                          onClick={() => updateDuplas(resolveDuplasMatch(state.duplas, side))}
+                          onClick={() => handleDuplasVictory(side)}
                           className="flex-1 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold text-xs"
                         >
                           Vitória {side}
@@ -519,52 +605,118 @@ export default function App() {
               </div>
             )}
 
-            {/* Chamada: 1º da lista escolhe qualquer um */}
-            {isAdmin && needsDuplaSlot && state.duplas.playersList.length >= 2 && (
+            {/* Chamada: Dupla Fixa #1 OU 1º da lista escolhe qualquer solo */}
+            {isAdmin && needsDuplaSlot && firstDuplaItem && (
               <div className="bg-amber-500/10 border border-amber-400/50 rounded-xl p-3.5 space-y-2.5">
-                <div className="text-xs font-bold text-amber-400">
-                  Vez de: <span className="text-white text-sm">{firstDuplaPlayer.name}</span> (#1)
-                </div>
-                <div className="flex flex-col gap-2">
-                  <select
-                    value={selectedDuplaPartner}
-                    onChange={(e) => setSelectedDuplaPartner(e.target.value)}
-                    className="w-full bg-neutral-950 border border-amber-500/40 rounded-lg px-3 py-2.5 text-sm"
-                  >
-                    <option value="">Escolha qualquer parceiro(a) da lista...</option>
-                    {state.duplas.playersList.slice(1).map((p, idx) => (
-                      <option key={p.id} value={p.id}>
-                        #{idx + 2} — {p.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    disabled={!selectedDuplaPartner}
-                    onClick={() => {
-                      updateDuplas(formDuplaFromList(state.duplas, selectedDuplaPartner));
-                      setSelectedDuplaPartner('');
-                    }}
-                    className="w-full py-2.5 rounded-lg bg-amber-500 disabled:opacity-40 text-neutral-950 font-extrabold text-sm flex items-center justify-center gap-1.5"
-                  >
-                    <CheckCircle2 className="w-4 h-4" /> Confirmar Dupla na Quadra
-                  </button>
-                </div>
+                {firstDuplaItem.type === 'pair' ? (
+                  <>
+                    <div className="text-xs font-bold text-amber-400">
+                      Dupla fixa na vez:{' '}
+                      <span className="text-white text-sm">{firstDuplaItem.name}</span>
+                    </div>
+                    <button
+                      onClick={() => updateDuplas(putFixedPairOnCourt(state.duplas, firstDuplaItem.id))}
+                      className="w-full py-2.5 rounded-lg bg-amber-500 text-neutral-950 font-extrabold text-sm flex items-center justify-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-4 h-4" /> Colocar Dupla Fixa em Quadra
+                    </button>
+                  </>
+                ) : (
+                  soloPlayersForFixing.length >= 2 && (
+                    <>
+                      <div className="text-xs font-bold text-amber-400">
+                        Vez de: <span className="text-white text-sm">{firstDuplaItem.name}</span> (#1)
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        <select
+                          value={selectedDuplaPartner}
+                          onChange={(e) => setSelectedDuplaPartner(e.target.value)}
+                          className="w-full bg-neutral-950 border border-amber-500/40 rounded-lg px-3 py-2.5 text-sm"
+                        >
+                          <option value="">Escolha qualquer parceiro(a) da lista...</option>
+                          {state.duplas.playersList.slice(1).map((p, idx) =>
+                            p.type === 'pair' ? null : (
+                              <option key={p.id} value={p.id}>
+                                #{idx + 2} — {p.name}
+                              </option>
+                            )
+                          )}
+                        </select>
+                        <button
+                          disabled={!selectedDuplaPartner}
+                          onClick={() => {
+                            updateDuplas(formDuplaFromList(state.duplas, selectedDuplaPartner));
+                            setSelectedDuplaPartner('');
+                          }}
+                          className="w-full py-2.5 rounded-lg bg-amber-500 disabled:opacity-40 text-neutral-950 font-extrabold text-sm flex items-center justify-center gap-1.5"
+                        >
+                          <CheckCircle2 className="w-4 h-4" /> Confirmar Dupla na Quadra
+                        </button>
+                      </div>
+                    </>
+                  )
+                )}
               </div>
             )}
 
-            {/* Adicionar jogador */}
+            {/* Adicionar jogador + Fixar 2 nomes */}
             {isAdmin && (
-              <form onSubmit={addDuplaPlayer} className="flex gap-2">
-                <input
-                  value={duplaNameInput}
-                  onChange={(e) => setDuplaNameInput(e.target.value)}
-                  placeholder="Adicionar nome na lista"
-                  className="w-full bg-neutral-900 border border-neutral-700 rounded-xl px-3.5 py-2.5 text-sm"
-                />
-                <button className="px-4 py-2.5 rounded-xl bg-amber-500 text-neutral-950 font-bold text-sm shrink-0">
-                  + Fila
-                </button>
-              </form>
+              <div className="space-y-2.5">
+                <form onSubmit={addDuplaPlayer} className="flex gap-2">
+                  <input
+                    value={duplaNameInput}
+                    onChange={(e) => setDuplaNameInput(e.target.value)}
+                    placeholder="Adicionar nome na lista"
+                    className="w-full bg-neutral-900 border border-neutral-700 rounded-xl px-3.5 py-2.5 text-sm"
+                  />
+                  <button className="px-4 py-2.5 rounded-xl bg-amber-500 text-neutral-950 font-bold text-sm shrink-0">
+                    + Fila
+                  </button>
+                </form>
+
+                {soloPlayersForFixing.length >= 2 && (
+                  <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-3 space-y-2">
+                    <div className="text-[11px] font-bold text-amber-400 flex items-center gap-1.5 uppercase">
+                      <Link2 className="w-3.5 h-3.5" /> Fixar Dupla (Juntar 2 nomes)
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={fixFirstId}
+                        onChange={(e) => setFixFirstId(e.target.value)}
+                        className="bg-neutral-950 border border-neutral-700 rounded-lg px-2 py-1.5 text-xs"
+                      >
+                        <option value="">Jogador 1...</option>
+                        {soloPlayersForFixing.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={fixSecondId}
+                        onChange={(e) => setFixSecondId(e.target.value)}
+                        className="bg-neutral-950 border border-neutral-700 rounded-lg px-2 py-1.5 text-xs"
+                      >
+                        <option value="">Jogador 2...</option>
+                        {soloPlayersForFixing
+                          .filter((p) => p.id !== fixFirstId)
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <button
+                      disabled={!fixFirstId || !fixSecondId || fixFirstId === fixSecondId}
+                      onClick={handleFixPair}
+                      className="w-full py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 font-bold text-xs disabled:opacity-40 flex items-center justify-center gap-1.5"
+                    >
+                      <Link2 className="w-3.5 h-3.5" /> Juntar como Dupla Fixa
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
 
             {/* Lista de Espera Dupla */}
@@ -581,12 +733,19 @@ export default function App() {
                     className={`rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm border ${
                       idx === 0
                         ? 'bg-amber-500/15 border-amber-500/60'
+                        : player.type === 'pair'
+                        ? 'bg-amber-950/30 border-amber-500/30'
                         : 'bg-neutral-950 border-neutral-800'
                     }`}
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-amber-400 font-black">#{idx + 1}</span>
                       <span className="font-semibold">{player.name}</span>
+                      {player.type === 'pair' && (
+                        <span className="text-[10px] bg-amber-500/20 border border-amber-500/50 text-amber-300 font-bold px-1.5 py-0.5 rounded">
+                          FIXA
+                        </span>
+                      )}
                       {idx === 0 && (
                         <span className="text-[10px] bg-amber-500 text-neutral-950 font-extrabold px-1.5 py-0.5 rounded">
                           PRÓXIMO
@@ -596,6 +755,15 @@ export default function App() {
 
                     {isAdmin && (
                       <div className="flex items-center gap-1">
+                        {player.type === 'pair' && (
+                          <button
+                            title="Separar dupla fixa"
+                            onClick={() => handleSplitPair(player)}
+                            className="p-1 text-amber-400 hover:text-amber-200"
+                          >
+                            <Unlink2 className="w-4 h-4" />
+                          </button>
+                        )}
                         <select
                           aria-label="Mover posição"
                           value={idx}
@@ -747,6 +915,16 @@ export default function App() {
         {/* ==================== SESSÃO: QUARTETO ==================== */}
         {activeTab === 'quarteto' && (
           <section className="space-y-4">
+            {/* Botão Desfazer última vitória (Quarteto) */}
+            {isAdmin && lastQuartetoState && (
+              <button
+                onClick={handleUndoQuarteto}
+                className="w-full py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-amber-500/40 text-amber-300 font-bold text-xs flex items-center justify-center gap-2"
+              >
+                <Undo2 className="w-4 h-4" /> Desfazer última vitória (Voltar)
+              </button>
+            )}
+
             {/* Em Quadra */}
             <div className="grid grid-cols-2 gap-3">
               {['A', 'B'].map((side) => {
@@ -783,7 +961,7 @@ export default function App() {
                     {isAdmin && team && (
                       <div className="flex gap-1.5 pt-1">
                         <button
-                          onClick={() => updateQuarteto(resolveQuartetoMatch(state.quarteto, side))}
+                          onClick={() => handleQuartetoVictory(side)}
                           className="flex-1 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold text-xs"
                         >
                           Vitória {side}
