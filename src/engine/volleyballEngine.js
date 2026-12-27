@@ -1,19 +1,29 @@
-// Estado inicial limpo para o dia de treino
 export function createInitialState() {
   return {
     duplas: {
-      teamA: null, // { id, p1, p2, streak, games }
+      teamA: null,
       teamB: null,
-      playersList: [], // Lista individual: { id, name, games, joinedAt }
+      playersList: [], // { id, name, games, joinedAt }
       volta: [],       // { pair, status: 'resting' | 'ready' }
+      rules: [
+        'Máximo de 2 vitórias seguidas por dupla.',
+        'Quem ganha 2 seguidas sai, descansa 1 jogo ("A Volta") e entra na próxima.',
+        'O 1º da lista escolhe qualquer pessoa da lista para jogar com ele(a).',
+      ],
     },
     quarteto: {
-      teamA: null, // { id, men: [string, string, string], woman: string, streak }
+      teamA: null,
       teamB: null,
-      menQueue: [],    // { id, name, games, joinedAt }
-      womenQueue: [],  // { id, name, games, joinedAt }
-      volta: [],       // { team, status: 'resting' | 'ready' }
+      menQueue: [],
+      womenQueue: [],
+      volta: [],
       lastWomenOnCourt: [],
+      rules: [
+        'Formação: 3 Homens + 1 Mulher por time.',
+        'Sempre uma mulher chama o jogo: ela escolhe 1 homem e os outros 2 vêm pela ordem da lista.',
+        'Máximo de 2 vitórias seguidas (regra da "Volta").',
+        'Se faltar mulher na fila, a mulher que jogou pode repetir a partida.',
+      ],
     },
   };
 }
@@ -25,14 +35,24 @@ function advanceVoltaCycle(voltaList) {
 }
 
 /**
- * QUADRA 1: DUPLAS (2x2)
- * O 1º da lista (picker) escolhe qualquer outra pessoa da lista (chosenId).
+ * Move um item de uma lista para uma nova posição (índice 0-based)
+ */
+export function moveItemToPosition(list, fromIndex, toIndex) {
+  const arr = [...list];
+  if (fromIndex < 0 || fromIndex >= arr.length) return arr;
+  const clampedTo = Math.max(0, Math.min(arr.length - 1, toIndex));
+  const [item] = arr.splice(fromIndex, 1);
+  arr.splice(clampedTo, 0, item);
+  return arr;
+}
+
+/**
+ * DUPLA: O 1º da lista escolhe qualquer outra pessoa da lista
  */
 export function formDuplaFromList(duplasState, chosenId) {
   const state = structuredClone(duplasState);
   if (state.playersList.length < 2) return state;
 
-  // O primeiro da lista sempre puxa a dupla
   const p1 = state.playersList.shift();
   const chosenIdx = state.playersList.findIndex((p) => p.id === chosenId);
   if (chosenIdx === -1) {
@@ -55,9 +75,6 @@ export function formDuplaFromList(duplasState, chosenId) {
   return state;
 }
 
-/**
- * QUADRA 1: Finaliza partida de Duplas (2 vitórias seguidas = A Volta)
- */
 export function resolveDuplasMatch(duplasState, winnerSide) {
   const state = structuredClone(duplasState);
   if (!state.teamA || !state.teamB) return state;
@@ -70,7 +87,6 @@ export function resolveDuplasMatch(duplasState, winnerSide) {
   loser.games += 1;
   loser.streak = 0;
 
-  // Quem perdeu volta para o final da lista individual
   state.playersList.push(
     { id: crypto.randomUUID(), name: loser.p1, games: loser.games, joinedAt: Date.now() },
     { id: crypto.randomUUID(), name: loser.p2, games: loser.games, joinedAt: Date.now() + 1 }
@@ -109,12 +125,10 @@ export function resolveDuplasMatch(duplasState, winnerSide) {
 }
 
 /**
- * QUADRA 2: QUARTETO MISTO (3H + 1M)
- * A 1ª mulher da fila escolhe 1 homem (chosenManId) e os outros 2 vêm por ordem da fila.
+ * QUARTETO: A 1ª mulher da fila escolhe 1 homem; os outros 2 vêm pela ordem da lista
  */
 export function formQuartetFromSelection(quartetoState, chosenManId = null, repeatWomanName = null) {
   const state = structuredClone(quartetoState);
-
   if (state.menQueue.length < 3) return state;
 
   let womanObj = state.womenQueue.shift();
@@ -128,7 +142,6 @@ export function formQuartetFromSelection(quartetoState, chosenManId = null, repe
   }
 
   let pickedMen = [];
-
   if (chosenManId) {
     const chosenIdx = state.menQueue.findIndex((m) => m.id === chosenManId);
     if (chosenIdx !== -1) {
@@ -137,7 +150,6 @@ export function formQuartetFromSelection(quartetoState, chosenManId = null, repe
     }
   }
 
-  // Completa os outros homens pela ordem da lista
   while (pickedMen.length < 3 && state.menQueue.length > 0) {
     pickedMen.push(state.menQueue.shift());
   }
@@ -156,9 +168,6 @@ export function formQuartetFromSelection(quartetoState, chosenManId = null, repe
   return state;
 }
 
-/**
- * QUADRA 2: Finaliza partida do Quarteto Misto
- */
 export function resolveQuartetoMatch(quartetoState, winnerSide) {
   const state = structuredClone(quartetoState);
   if (!state.teamA || !state.teamB) return state;
@@ -169,7 +178,6 @@ export function resolveQuartetoMatch(quartetoState, winnerSide) {
   winner.streak += 1;
   state.lastWomenOnCourt = [loser.woman, winner.woman];
 
-  // Devolve perdedores para o fim das listas individuais
   loser.men.forEach((name, idx) => {
     state.menQueue.push({
       id: crypto.randomUUID(),
@@ -217,9 +225,6 @@ export function resolveQuartetoMatch(quartetoState, winnerSide) {
   return state;
 }
 
-/**
- * ALERTA DE TRÂNSITO ENTRE QUADRAS
- */
 export function detectCrossCourtConflicts(state) {
   const playingInDuplas = new Set(
     [state.duplas.teamA?.p1, state.duplas.teamA?.p2, state.duplas.teamB?.p1, state.duplas.teamB?.p2]
