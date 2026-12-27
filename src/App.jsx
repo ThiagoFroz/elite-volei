@@ -264,8 +264,7 @@ export default function App() {
       <header className="border-b border-amber-500/30 bg-neutral-900/95 sticky top-0 z-20 backdrop-blur">
         <div className="max-w-lg mx-auto px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-amber-400 to-amber-600 text-neutral-950 font-black flex items-center justify-center shrink-0">
-              EV
+            <img src="/logo.png" alt="Elite Volleyball" className="w-10 h-10 object-contain shrink-0" />
             </div>
             <div>
               <h1 className="font-extrabold tracking-wide text-amber-400 leading-none text-base">
