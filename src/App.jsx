@@ -265,7 +265,6 @@ export default function App() {
         <div className="max-w-lg mx-auto px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <img src="/logo.png" alt="Elite Volleyball" className="w-10 h-10 object-contain shrink-0" />
-            </div>
             <div>
               <h1 className="font-extrabold tracking-wide text-amber-400 leading-none text-base">
                 ELITE VÔLEI
