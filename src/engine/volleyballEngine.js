@@ -3,12 +3,15 @@ export function createInitialState() {
     duplas: {
       teamA: null,
       teamB: null,
-      playersList: [], // { id, name, games, joinedAt }
-      volta: [],       // { pair, status: 'resting' | 'ready' }
+      playersList: [],
+      frozen: [],
+      volta: [],
       rules: [
         'Máximo de 2 vitórias seguidas por dupla.',
         'Quem ganha 2 seguidas sai, descansa 1 jogo ("A Volta") e entra na próxima.',
         'O 1º da lista escolhe qualquer pessoa da lista para jogar com ele(a).',
+        'Duplas fixas (dois nomes juntos) podem ser criadas e separadas pelo ADM.',
+        'Quem perde vai para Congelados e só volta para a lista após confirmação.',
       ],
     },
     quarteto: {
@@ -16,6 +19,7 @@ export function createInitialState() {
       teamB: null,
       menQueue: [],
       womenQueue: [],
+      frozen: [],
       volta: [],
       lastWomenOnCourt: [],
       rules: [
@@ -23,6 +27,7 @@ export function createInitialState() {
         'Sempre uma mulher chama o jogo: ela escolhe 1 homem e os outros 2 vêm pela ordem da lista.',
         'Máximo de 2 vitórias seguidas (regra da "Volta").',
         'Se faltar mulher na fila, a mulher que jogou pode repetir a partida.',
+        'Quem perde vai para Congelados e só volta para a lista após confirmação.',
       ],
     },
   };
@@ -34,9 +39,6 @@ function advanceVoltaCycle(voltaList) {
   );
 }
 
-/**
- * Move um item de uma lista para uma nova posição (índice 0-based)
- */
 export function moveItemToPosition(list, fromIndex, toIndex) {
   const arr = [...list];
   if (fromIndex < 0 || fromIndex >= arr.length) return arr;
@@ -46,20 +48,80 @@ export function moveItemToPosition(list, fromIndex, toIndex) {
   return arr;
 }
 
-/**
- * DUPLA: O 1º da lista escolhe qualquer outra pessoa da lista
- */
+export function fixTwoPlayersInList(duplasState, id1, id2) {
+  const state = structuredClone(duplasState);
+  const idx1 = state.playersList.findIndex((p) => p.id === id1 && p.type !== 'pair');
+  const idx2 = state.playersList.findIndex((p) => p.id === id2 && p.type !== 'pair');
+  if (idx1 === -1 || idx2 === -1 || id1 === id2) return state;
+
+  const firstIdx = Math.min(idx1, idx2);
+  const p1 = state.playersList[idx1];
+  const p2 = state.playersList[idx2];
+
+  const fixedPair = {
+    id: crypto.randomUUID(),
+    type: 'pair',
+    p1: p1.name,
+    p2: p2.name,
+    name: `${p1.name} & ${p2.name}`,
+    games: Math.min(p1.games || 0, p2.games || 0),
+    joinedAt: Math.min(p1.joinedAt || Date.now(), p2.joinedAt || Date.now()),
+  };
+
+  state.playersList = state.playersList.filter((p) => p.id !== id1 && p.id !== id2);
+  state.playersList.splice(firstIdx, 0, fixedPair);
+  return state;
+}
+
+export function splitFixedPairInList(duplasState, pairId) {
+  const state = structuredClone(duplasState);
+  const idx = state.playersList.findIndex((p) => p.id === pairId && p.type === 'pair');
+  if (idx === -1) return state;
+
+  const [pair] = state.playersList.splice(idx, 1);
+  state.playersList.splice(
+    idx,
+    0,
+    { id: crypto.randomUUID(), type: 'solo', name: pair.p1, games: pair.games || 0, joinedAt: Date.now() },
+    { id: crypto.randomUUID(), type: 'solo', name: pair.p2, games: pair.games || 0, joinedAt: Date.now() + 1 }
+  );
+  return state;
+}
+
+export function putFixedPairOnCourt(duplasState, pairId) {
+  const state = structuredClone(duplasState);
+  const idx = state.playersList.findIndex((p) => p.id === pairId && p.type === 'pair');
+  if (idx === -1) return state;
+
+  const [pair] = state.playersList.splice(idx, 1);
+  const newPair = {
+    id: crypto.randomUUID(),
+    p1: pair.p1,
+    p2: pair.p2,
+    streak: 0,
+    games: pair.games || 0,
+  };
+
+  if (!state.teamA) state.teamA = newPair;
+  else if (!state.teamB) state.teamB = newPair;
+
+  return state;
+}
+
 export function formDuplaFromList(duplasState, chosenId) {
   const state = structuredClone(duplasState);
   if (state.playersList.length < 2) return state;
 
-  const p1 = state.playersList.shift();
-  const chosenIdx = state.playersList.findIndex((p) => p.id === chosenId);
-  if (chosenIdx === -1) {
-    state.playersList.unshift(p1);
-    return state;
+  const p1 = state.playersList[0];
+  if (p1.type === 'pair') {
+    return putFixedPairOnCourt(state, p1.id);
   }
+
+  const chosenIdx = state.playersList.findIndex((p) => p.id === chosenId && p.type !== 'pair');
+  if (chosenIdx === -1 || chosenIdx === 0) return state;
+
   const [p2] = state.playersList.splice(chosenIdx, 1);
+  state.playersList.shift();
 
   const newPair = {
     id: crypto.randomUUID(),
@@ -78,6 +140,7 @@ export function formDuplaFromList(duplasState, chosenId) {
 export function resolveDuplasMatch(duplasState, winnerSide) {
   const state = structuredClone(duplasState);
   if (!state.teamA || !state.teamB) return state;
+  if (!Array.isArray(state.frozen)) state.frozen = [];
 
   const winner = winnerSide === 'A' ? state.teamA : state.teamB;
   const loser = winnerSide === 'A' ? state.teamB : state.teamA;
@@ -87,9 +150,9 @@ export function resolveDuplasMatch(duplasState, winnerSide) {
   loser.games += 1;
   loser.streak = 0;
 
-  state.playersList.push(
-    { id: crypto.randomUUID(), name: loser.p1, games: loser.games, joinedAt: Date.now() },
-    { id: crypto.randomUUID(), name: loser.p2, games: loser.games, joinedAt: Date.now() + 1 }
+  state.frozen.push(
+    { id: crypto.randomUUID(), name: loser.p1, games: loser.games, frozenAt: Date.now() },
+    { id: crypto.randomUUID(), name: loser.p2, games: loser.games, frozenAt: Date.now() + 1 }
   );
 
   state.volta = advanceVoltaCycle(state.volta);
@@ -104,10 +167,7 @@ export function resolveDuplasMatch(duplasState, winnerSide) {
   };
 
   if (winner.streak >= 2) {
-    state.volta.push({
-      pair: { ...winner, streak: 0 },
-      status: 'resting',
-    });
+    state.volta.push({ pair: { ...winner, streak: 0 }, status: 'resting' });
     state.teamA = pullVoltaPair();
     state.teamB = pullVoltaPair();
   } else {
@@ -124,9 +184,6 @@ export function resolveDuplasMatch(duplasState, winnerSide) {
   return state;
 }
 
-/**
- * QUARTETO: A 1ª mulher da fila escolhe 1 homem; os outros 2 vêm pela ordem da lista
- */
 export function formQuartetFromSelection(quartetoState, chosenManId = null, repeatWomanName = null) {
   const state = structuredClone(quartetoState);
   if (state.menQueue.length < 3) return state;
@@ -171,6 +228,7 @@ export function formQuartetFromSelection(quartetoState, chosenManId = null, repe
 export function resolveQuartetoMatch(quartetoState, winnerSide) {
   const state = structuredClone(quartetoState);
   if (!state.teamA || !state.teamB) return state;
+  if (!Array.isArray(state.frozen)) state.frozen = [];
 
   const winner = winnerSide === 'A' ? state.teamA : state.teamB;
   const loser = winnerSide === 'A' ? state.teamB : state.teamA;
@@ -179,18 +237,20 @@ export function resolveQuartetoMatch(quartetoState, winnerSide) {
   state.lastWomenOnCourt = [loser.woman, winner.woman];
 
   loser.men.forEach((name, idx) => {
-    state.menQueue.push({
+    state.frozen.push({
       id: crypto.randomUUID(),
       name,
+      gender: 'M',
       games: 1,
-      joinedAt: Date.now() + idx,
+      frozenAt: Date.now() + idx,
     });
   });
-  state.womenQueue.push({
+  state.frozen.push({
     id: crypto.randomUUID(),
     name: loser.woman,
+    gender: 'F',
     games: 1,
-    joinedAt: Date.now(),
+    frozenAt: Date.now() + 10,
   });
 
   state.volta = advanceVoltaCycle(state.volta);
@@ -205,10 +265,7 @@ export function resolveQuartetoMatch(quartetoState, winnerSide) {
   };
 
   if (winner.streak >= 2) {
-    state.volta.push({
-      team: { ...winner, streak: 0 },
-      status: 'resting',
-    });
+    state.volta.push({ team: { ...winner, streak: 0 }, status: 'resting' });
     state.teamA = pullVoltaTeam();
     state.teamB = pullVoltaTeam();
   } else {
@@ -243,7 +300,10 @@ export function detectCrossCourtConflicts(state) {
       .map((n) => n.trim().toLowerCase())
   );
 
-  const nextInDuplas = (state.duplas.playersList || []).slice(0, 2).map((p) => p.name);
+  const nextInDuplas = (state.duplas.playersList || [])
+    .slice(0, 2)
+    .flatMap((p) => (p.type === 'pair' ? [p.p1, p.p2] : [p.name]));
+
   const nextInQuarteto = [
     ...(state.quarteto.menQueue || []).slice(0, 3).map((m) => m.name),
     ...(state.quarteto.womenQueue?.[0] ? [state.quarteto.womenQueue[0].name] : []),
