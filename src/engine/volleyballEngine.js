@@ -1,43 +1,62 @@
-// Estado inicial limpo para iniciar um dia de treino
+// Estado inicial limpo para o dia de treino
 export function createInitialState() {
   return {
     duplas: {
-      teamA: null, // { id, p1, p2, streak, games, waitRounds }
+      teamA: null, // { id, p1, p2, streak, games }
       teamB: null,
-      queue: [],   // Fila de duplas fechadas
-      volta: [],   // { pair, status: 'resting' | 'ready' }
-      avulsos: [], // Jogadores avulsos aguardando parceiro com prioridade
+      playersList: [], // Lista individual: { id, name, games, joinedAt }
+      volta: [],       // { pair, status: 'resting' | 'ready' }
     },
     quarteto: {
       teamA: null, // { id, men: [string, string, string], woman: string, streak }
       teamB: null,
-      menQueue: [],   // { id, name, games, waitRounds, joinedAt }
-      womenQueue: [], // { id, name, games, waitRounds, joinedAt }
-      volta: [],      // { team, status: 'resting' | 'ready' }
-      lastWomenOnCourt: [], // Fallback caso não haja mulher disponível na fila
+      menQueue: [],    // { id, name, games, joinedAt }
+      womenQueue: [],  // { id, name, games, joinedAt }
+      volta: [],       // { team, status: 'resting' | 'ready' }
+      lastWomenOnCourt: [],
     },
   };
 }
 
-// Avança o ciclo de quem está "Na Volta" após uma partida ser concluída
 function advanceVoltaCycle(voltaList) {
   return voltaList.map((item) =>
     item.status === 'resting' ? { ...item, status: 'ready' } : item
   );
 }
 
-// Ordena fila individual priorizando quem jogou menos (anti-panelinha) e espera há mais tempo
-function sortFairQueue(list) {
-  return [...list].sort((a, b) => {
-    if (a.games !== b.games) return a.games - b.games;
-    if (b.waitRounds !== a.waitRounds) return b.waitRounds - a.waitRounds;
-    return a.joinedAt - b.joinedAt;
-  });
+/**
+ * QUADRA 1: DUPLAS (2x2)
+ * O 1º da lista (picker) escolhe qualquer outra pessoa da lista (chosenId).
+ */
+export function formDuplaFromList(duplasState, chosenId) {
+  const state = structuredClone(duplasState);
+  if (state.playersList.length < 2) return state;
+
+  // O primeiro da lista sempre puxa a dupla
+  const p1 = state.playersList.shift();
+  const chosenIdx = state.playersList.findIndex((p) => p.id === chosenId);
+  if (chosenIdx === -1) {
+    state.playersList.unshift(p1);
+    return state;
+  }
+  const [p2] = state.playersList.splice(chosenIdx, 1);
+
+  const newPair = {
+    id: crypto.randomUUID(),
+    p1: p1.name,
+    p2: p2.name,
+    streak: 0,
+    games: Math.min(p1.games || 0, p2.games || 0),
+  };
+
+  if (!state.teamA) state.teamA = newPair;
+  else if (!state.teamB) state.teamB = newPair;
+
+  return state;
 }
 
 /**
- * QUADRA 1: DUPLAS (2x2)
- * Processa o resultado da partida aplicando a regra de 2 vitórias + A Volta.
+ * QUADRA 1: Finaliza partida de Duplas (2 vitórias seguidas = A Volta)
  */
 export function resolveDuplasMatch(duplasState, winnerSide) {
   const state = structuredClone(duplasState);
@@ -46,52 +65,43 @@ export function resolveDuplasMatch(duplasState, winnerSide) {
   const winner = winnerSide === 'A' ? state.teamA : state.teamB;
   const loser = winnerSide === 'A' ? state.teamB : state.teamA;
 
-  // Atualiza contadores de partidas jogadas
   winner.games += 1;
   winner.streak += 1;
-  winner.waitRounds = 0;
-
   loser.games += 1;
   loser.streak = 0;
-  loser.waitRounds = 0;
 
-  // Incrementa rodadas de espera de quem ficou na fila
-  state.queue = state.queue.map((p) => ({ ...p, waitRounds: p.waitRounds + 1 }));
+  // Quem perdeu volta para o final da lista individual
+  state.playersList.push(
+    { id: crypto.randomUUID(), name: loser.p1, games: loser.games, joinedAt: Date.now() },
+    { id: crypto.randomUUID(), name: loser.p2, games: loser.games, joinedAt: Date.now() + 1 }
+  );
 
-  // Perdedor vai para o final da fila
-  state.queue.push(loser);
-
-  // Avança quem já estava descansando 1 partida na Volta
   state.volta = advanceVoltaCycle(state.volta);
 
-  // Função auxiliar para puxar a próxima dupla (prioridade absoluta para Volta 'ready')
-  const pullNextPair = () => {
+  const pullVoltaPair = () => {
     const readyIdx = state.volta.findIndex((v) => v.status === 'ready');
     if (readyIdx !== -1) {
       const [returning] = state.volta.splice(readyIdx, 1);
-      return { ...returning.pair, streak: 0, waitRounds: 0 };
+      return { ...returning.pair, streak: 0 };
     }
-    return state.queue.shift() || null;
+    return null;
   };
 
   if (winner.streak >= 2) {
-    // Atingiu 2 vitórias seguidas: sai da quadra e marca "A Volta" (1 partida fora)
     state.volta.push({
       pair: { ...winner, streak: 0 },
       status: 'resting',
     });
-    // Como a dupla campeã saiu, entram duas novas duplas para o próximo jogo
-    state.teamA = pullNextPair();
-    state.teamB = pullNextPair();
+    state.teamA = pullVoltaPair();
+    state.teamB = pullVoltaPair();
   } else {
-    // Vencedor fica na quadra com 1 vitória; entra um desafiante
-    const challenger = pullNextPair();
+    const returning = pullVoltaPair();
     if (winnerSide === 'A') {
       state.teamA = winner;
-      state.teamB = challenger;
+      state.teamB = returning;
     } else {
       state.teamB = winner;
-      state.teamA = challenger;
+      state.teamA = returning;
     }
   }
 
@@ -99,93 +109,55 @@ export function resolveDuplasMatch(duplasState, winnerSide) {
 }
 
 /**
- * QUADRA 1: Parceiro saiu da dupla -> o que ficou vira Avulso com prioridade
+ * QUADRA 2: QUARTETO MISTO (3H + 1M)
+ * A 1ª mulher da fila escolhe 1 homem (chosenManId) e os outros 2 vêm por ordem da fila.
  */
-export function handlePartnerLeft(duplasState, pairId, stayingPlayerName) {
-  const state = structuredClone(duplasState);
-  state.queue = state.queue.filter((p) => p.id !== pairId);
-  state.avulsos.push({
-    id: crypto.randomUUID(),
-    name: stayingPlayerName,
-    joinedAt: Date.now(),
-  });
-  return state;
-}
+export function formQuartetFromSelection(quartetoState, chosenManId = null, repeatWomanName = null) {
+  const state = structuredClone(quartetoState);
 
-/**
- * QUADRA 1: Junta dois avulsos em uma nova dupla e coloca no topo da fila (prioridade)
- */
-export function pairTwoAvulsos(duplasState, id1, id2) {
-  const state = structuredClone(duplasState);
-  const p1 = state.avulsos.find((a) => a.id === id1);
-  const p2 = state.avulsos.find((a) => a.id === id2);
-  if (!p1 || !p2) return state;
+  if (state.menQueue.length < 3) return state;
 
-  state.avulsos = state.avulsos.filter((a) => a.id !== id1 && a.id !== id2);
-  const newPair = {
-    id: crypto.randomUUID(),
-    p1: p1.name,
-    p2: p2.name,
-    streak: 0,
-    games: 0,
-    waitRounds: 0,
-  };
-
-  // Entra no início da fila pois já estavam aguardando
-  state.queue.unshift(newPair);
-  return state;
-}
-
-/**
- * QUADRA 2: QUARTETO MISTO (3 Homens + 1 Mulher)
- * Monta um time puxando 3H + 1M das filas. Se faltar mulher, permite repetição.
- */
-export function buildNextQuartetTeam(quartetoState, fallbackWomanName = null) {
-  // 1. Verifica se existe time pronto "Na Volta"
-  const readyIdx = quartetoState.volta.findIndex((v) => v.status === 'ready');
-  if (readyIdx !== -1) {
-    const [returning] = quartetoState.volta.splice(readyIdx, 1);
-    return { team: { ...returning.team, streak: 0 }, repeatedWoman: false };
-  }
-
-  // 2. Ordena filas por justiça (menos jogos primeiro)
-  quartetoState.menQueue = sortFairQueue(quartetoState.menQueue);
-  quartetoState.womenQueue = sortFairQueue(quartetoState.womenQueue);
-
-  if (quartetoState.menQueue.length < 3) {
-    return { team: null, error: 'Faltam homens na fila (mínimo 3).' };
-  }
-
-  const pickedMen = quartetoState.menQueue.splice(0, 3);
-  let pickedWoman = quartetoState.womenQueue.shift();
+  let womanObj = state.womenQueue.shift();
   let repeatedWoman = false;
 
-  // Regra da Maria: se não houver mulher na fila, mulher pode jogar duas seguidas
-  if (!pickedWoman) {
-    const repeatName = fallbackWomanName || quartetoState.lastWomenOnCourt[0];
-    if (!repeatName) {
-      // Devolve os homens para a fila caso não haja nenhuma mulher disponível
-      quartetoState.menQueue.unshift(...pickedMen);
-      return { team: null, error: 'Nenhuma mulher disponível na fila.' };
-    }
-    pickedWoman = { id: crypto.randomUUID(), name: repeatName, games: 1, waitRounds: 0 };
+  if (!womanObj) {
+    const fallback = repeatWomanName || state.lastWomenOnCourt[0];
+    if (!fallback) return state;
+    womanObj = { id: crypto.randomUUID(), name: fallback, games: 1 };
     repeatedWoman = true;
   }
 
-  return {
-    team: {
-      id: crypto.randomUUID(),
-      men: pickedMen.map((m) => m.name),
-      woman: pickedWoman.name,
-      streak: 0,
-      repeatedWoman,
-    },
+  let pickedMen = [];
+
+  if (chosenManId) {
+    const chosenIdx = state.menQueue.findIndex((m) => m.id === chosenManId);
+    if (chosenIdx !== -1) {
+      const [chosen] = state.menQueue.splice(chosenIdx, 1);
+      pickedMen.push(chosen);
+    }
+  }
+
+  // Completa os outros homens pela ordem da lista
+  while (pickedMen.length < 3 && state.menQueue.length > 0) {
+    pickedMen.push(state.menQueue.shift());
+  }
+
+  const newTeam = {
+    id: crypto.randomUUID(),
+    men: pickedMen.map((m) => m.name),
+    woman: womanObj.name,
+    streak: 0,
     repeatedWoman,
   };
+
+  if (!state.teamA) state.teamA = newTeam;
+  else if (!state.teamB) state.teamB = newTeam;
+
+  return state;
 }
 
 /**
- * QUADRA 2: Processa resultado do Quarteto Misto
+ * QUADRA 2: Finaliza partida do Quarteto Misto
  */
 export function resolveQuartetoMatch(quartetoState, winnerSide) {
   const state = structuredClone(quartetoState);
@@ -197,48 +169,48 @@ export function resolveQuartetoMatch(quartetoState, winnerSide) {
   winner.streak += 1;
   state.lastWomenOnCourt = [loser.woman, winner.woman];
 
-  // Incrementa espera de quem ficou fora
-  state.menQueue = state.menQueue.map((m) => ({ ...m, waitRounds: m.waitRounds + 1 }));
-  state.womenQueue = state.womenQueue.map((w) => ({ ...w, waitRounds: w.waitRounds + 1 }));
-
-  // Devolve os 4 perdedores para suas respectivas filas individuais
-  loser.men.forEach((name) => {
+  // Devolve perdedores para o fim das listas individuais
+  loser.men.forEach((name, idx) => {
     state.menQueue.push({
       id: crypto.randomUUID(),
       name,
       games: 1,
-      waitRounds: 0,
-      joinedAt: Date.now(),
+      joinedAt: Date.now() + idx,
     });
   });
   state.womenQueue.push({
     id: crypto.randomUUID(),
     name: loser.woman,
     games: 1,
-    waitRounds: 0,
     joinedAt: Date.now(),
   });
 
   state.volta = advanceVoltaCycle(state.volta);
 
+  const pullVoltaTeam = () => {
+    const readyIdx = state.volta.findIndex((v) => v.status === 'ready');
+    if (readyIdx !== -1) {
+      const [returning] = state.volta.splice(readyIdx, 1);
+      return { ...returning.team, streak: 0 };
+    }
+    return null;
+  };
+
   if (winner.streak >= 2) {
-    // 2 vitórias seguidas: quarteto sai e marca "A Volta"
     state.volta.push({
       team: { ...winner, streak: 0 },
       status: 'resting',
     });
-    const nextA = buildNextQuartetTeam(state, winner.woman);
-    const nextB = buildNextQuartetTeam(state, loser.woman);
-    state.teamA = nextA.team;
-    state.teamB = nextB.team;
+    state.teamA = pullVoltaTeam();
+    state.teamB = pullVoltaTeam();
   } else {
-    const challenger = buildNextQuartetTeam(state, loser.woman);
+    const returning = pullVoltaTeam();
     if (winnerSide === 'A') {
       state.teamA = winner;
-      state.teamB = challenger.team;
+      state.teamB = returning;
     } else {
       state.teamB = winner;
-      state.teamA = challenger.team;
+      state.teamA = returning;
     }
   }
 
@@ -246,8 +218,7 @@ export function resolveQuartetoMatch(quartetoState, winnerSide) {
 }
 
 /**
- * ALERTA DE TRÂNSITO ENTRE QUADRAS:
- * Retorna lista de nomes que estão jogando em uma quadra e são os próximos na outra.
+ * ALERTA DE TRÂNSITO ENTRE QUADRAS
  */
 export function detectCrossCourtConflicts(state) {
   const playingInDuplas = new Set(
@@ -267,13 +238,10 @@ export function detectCrossCourtConflicts(state) {
       .map((n) => n.trim().toLowerCase())
   );
 
-  const nextInDuplas = state.duplas.queue[0]
-    ? [state.duplas.queue[0].p1, state.duplas.queue[0].p2]
-    : [];
-
+  const nextInDuplas = (state.duplas.playersList || []).slice(0, 2).map((p) => p.name);
   const nextInQuarteto = [
-    ...state.quarteto.menQueue.slice(0, 3).map((m) => m.name),
-    ...(state.quarteto.womenQueue[0] ? [state.quarteto.womenQueue[0].name] : []),
+    ...(state.quarteto.menQueue || []).slice(0, 3).map((m) => m.name),
+    ...(state.quarteto.womenQueue?.[0] ? [state.quarteto.womenQueue[0].name] : []),
   ];
 
   const conflicts = new Set();
