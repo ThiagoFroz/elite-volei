@@ -13,6 +13,8 @@ import {
   ArrowDown,
   ScrollText,
   Plus,
+  Snowflake,
+  Play,
 } from 'lucide-react';
 import {
   formDuplaFromList,
@@ -54,6 +56,7 @@ export default function App() {
         ...defaults.duplas,
         ...(loaded?.duplas || {}),
         playersList: Array.isArray(loaded?.duplas?.playersList) ? loaded.duplas.playersList : [],
+        frozen: Array.isArray(loaded?.duplas?.frozen) ? loaded.duplas.frozen : [],
         rules: Array.isArray(loaded?.duplas?.rules) ? loaded.duplas.rules : defaults.duplas.rules,
       },
       quarteto: {
@@ -61,6 +64,7 @@ export default function App() {
         ...(loaded?.quarteto || {}),
         menQueue: Array.isArray(loaded?.quarteto?.menQueue) ? loaded.quarteto.menQueue : [],
         womenQueue: Array.isArray(loaded?.quarteto?.womenQueue) ? loaded.quarteto.womenQueue : [],
+        frozen: Array.isArray(loaded?.quarteto?.frozen) ? loaded.quarteto.frozen : [],
         rules: Array.isArray(loaded?.quarteto?.rules) ? loaded.quarteto.rules : defaults.quarteto.rules,
       },
     };
@@ -142,6 +146,55 @@ export default function App() {
     updateDuplas(next);
   };
 
+  const freezeDuplaPlayer = (player) => {
+    if (!window.confirm(`Mover "${player.name}" para Congelados?`)) return;
+    const next = structuredClone(state.duplas);
+    next.playersList = next.playersList.filter((p) => p.id !== player.id);
+    next.frozen.push({
+      id: crypto.randomUUID(),
+      name: player.name,
+      games: player.games || 0,
+      frozenAt: Date.now(),
+    });
+    if (selectedDuplaPartner === player.id) setSelectedDuplaPartner('');
+    updateDuplas(next);
+  };
+
+  const unfreezeDuplaPlayer = (person) => {
+    if (!window.confirm(`Confirmar volta de "${person.name}" para a lista de espera de Dupla?`)) return;
+    const next = structuredClone(state.duplas);
+    next.frozen = next.frozen.filter((f) => f.id !== person.id);
+    next.playersList.push({
+      id: crypto.randomUUID(),
+      name: person.name,
+      games: person.games || 0,
+      joinedAt: Date.now(),
+    });
+    updateDuplas(next);
+  };
+
+  const unfreezeAllDuplas = () => {
+    if (!window.confirm('Confirmar volta de TODOS os congelados para a lista de espera de Dupla?')) return;
+    const next = structuredClone(state.duplas);
+    next.frozen.forEach((person, idx) => {
+      next.playersList.push({
+        id: crypto.randomUUID(),
+        name: person.name,
+        games: person.games || 0,
+        joinedAt: Date.now() + idx,
+      });
+    });
+    next.frozen = [];
+    updateDuplas(next);
+  };
+
+  const removeFrozenDupla = (person) => {
+    if (!window.confirm(`Remover "${person.name}" de Congelados?`)) return;
+    const next = structuredClone(state.duplas);
+    next.frozen = next.frozen.filter((f) => f.id !== person.id);
+    updateDuplas(next);
+  };
+
   const moveDuplaPlayer = (fromIndex, toIndex) => {
     const next = structuredClone(state.duplas);
     next.playersList = moveItemToPosition(next.playersList, fromIndex, toIndex);
@@ -173,8 +226,14 @@ export default function App() {
   };
 
   const clearDuplaCourt = (side) => {
-    if (!window.confirm(`Deseja limpar a Dupla ${side} da quadra?`)) return;
+    const pair = side === 'A' ? state.duplas.teamA : state.duplas.teamB;
+    if (!pair) return;
+    if (!window.confirm(`Remover a Dupla ${side} (${pair.p1} & ${pair.p2}) e mover para Congelados?`)) return;
     const next = structuredClone(state.duplas);
+    next.frozen.push(
+      { id: crypto.randomUUID(), name: pair.p1, games: pair.games || 0, frozenAt: Date.now() },
+      { id: crypto.randomUUID(), name: pair.p2, games: pair.games || 0, frozenAt: Date.now() + 1 }
+    );
     if (side === 'A') next.teamA = null;
     else next.teamB = null;
     updateDuplas(next);
@@ -215,6 +274,61 @@ export default function App() {
     updateQuarteto(next);
   };
 
+  const freezeQuartetPerson = (listKey, person) => {
+    if (!window.confirm(`Mover "${person.name}" para Congelados?`)) return;
+    const next = structuredClone(state.quarteto);
+    next[listKey] = next[listKey].filter((p) => p.id !== person.id);
+    next.frozen.push({
+      id: crypto.randomUUID(),
+      name: person.name,
+      gender: listKey === 'menQueue' ? 'M' : 'F',
+      games: person.games || 0,
+      frozenAt: Date.now(),
+    });
+    if (listKey === 'menQueue' && selectedManId === person.id) setSelectedManId('');
+    updateQuarteto(next);
+  };
+
+  const unfreezeQuartetPerson = (person) => {
+    const label = person.gender === 'F' ? 'Mulheres' : 'Homens';
+    if (!window.confirm(`Confirmar volta de "${person.name}" para a lista de ${label}?`)) return;
+    const next = structuredClone(state.quarteto);
+    next.frozen = next.frozen.filter((f) => f.id !== person.id);
+    const entry = {
+      id: crypto.randomUUID(),
+      name: person.name,
+      games: person.games || 0,
+      joinedAt: Date.now(),
+    };
+    if (person.gender === 'F') next.womenQueue.push(entry);
+    else next.menQueue.push(entry);
+    updateQuarteto(next);
+  };
+
+  const unfreezeAllQuarteto = () => {
+    if (!window.confirm('Confirmar volta de TODOS os congelados para as listas do Quarteto?')) return;
+    const next = structuredClone(state.quarteto);
+    next.frozen.forEach((person, idx) => {
+      const entry = {
+        id: crypto.randomUUID(),
+        name: person.name,
+        games: person.games || 0,
+        joinedAt: Date.now() + idx,
+      };
+      if (person.gender === 'F') next.womenQueue.push(entry);
+      else next.menQueue.push(entry);
+    });
+    next.frozen = [];
+    updateQuarteto(next);
+  };
+
+  const removeFrozenQuarteto = (person) => {
+    if (!window.confirm(`Remover "${person.name}" de Congelados?`)) return;
+    const next = structuredClone(state.quarteto);
+    next.frozen = next.frozen.filter((f) => f.id !== person.id);
+    updateQuarteto(next);
+  };
+
   const moveQuartetPerson = (listKey, fromIndex, toIndex) => {
     const next = structuredClone(state.quarteto);
     next[listKey] = moveItemToPosition(next[listKey], fromIndex, toIndex);
@@ -246,8 +360,26 @@ export default function App() {
   };
 
   const clearQuartetoCourt = (side) => {
-    if (!window.confirm(`Deseja limpar o Quarteto ${side} da quadra?`)) return;
+    const team = side === 'A' ? state.quarteto.teamA : state.quarteto.teamB;
+    if (!team) return;
+    if (!window.confirm(`Remover o Quarteto ${side} e mover todos para Congelados?`)) return;
     const next = structuredClone(state.quarteto);
+    team.men.forEach((name, idx) => {
+      next.frozen.push({
+        id: crypto.randomUUID(),
+        name,
+        gender: 'M',
+        games: 1,
+        frozenAt: Date.now() + idx,
+      });
+    });
+    next.frozen.push({
+      id: crypto.randomUUID(),
+      name: team.woman,
+      gender: 'F',
+      games: 1,
+      frozenAt: Date.now() + 10,
+    });
     if (side === 'A') next.teamA = null;
     else next.teamB = null;
     updateQuarteto(next);
@@ -355,11 +487,11 @@ export default function App() {
                           Vitória {side}
                         </button>
                         <button
-                          title="Remover da quadra"
+                          title="Remover da quadra e congelar"
                           onClick={() => clearDuplaCourt(side)}
-                          className="px-2.5 rounded-lg bg-neutral-800 hover:bg-red-950 text-neutral-400 hover:text-red-300"
+                          className="px-2.5 rounded-lg bg-neutral-800 hover:bg-sky-950 text-neutral-400 hover:text-sky-300"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Snowflake className="w-4 h-4" />
                         </button>
                       </div>
                     )}
@@ -491,6 +623,13 @@ export default function App() {
                           <ArrowDown className="w-4 h-4" />
                         </button>
                         <button
+                          title="Congelar jogador"
+                          onClick={() => freezeDuplaPlayer(player)}
+                          className="p-1 text-neutral-400 hover:text-sky-400"
+                        >
+                          <Snowflake className="w-4 h-4" />
+                        </button>
+                        <button
                           onClick={() => editDuplaPlayer(player)}
                           className="p-1 text-neutral-400 hover:text-amber-400"
                         >
@@ -498,6 +637,54 @@ export default function App() {
                         </button>
                         <button
                           onClick={() => removeDuplaPlayer(player)}
+                          className="p-1 text-neutral-400 hover:text-red-400"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* SEÇÃO CONGELADOS — DUPLA */}
+            <div className="bg-sky-950/30 border border-sky-500/40 rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-extrabold text-sky-400 flex items-center gap-1.5 uppercase tracking-wide">
+                  <Snowflake className="w-4 h-4" /> Congelados — Dupla ({state.duplas.frozen.length})
+                </h3>
+                {isAdmin && state.duplas.frozen.length > 0 && (
+                  <button
+                    onClick={unfreezeAllDuplas}
+                    className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-sky-500 text-neutral-950 hover:bg-sky-400"
+                  >
+                    Voltar todos
+                  </button>
+                )}
+              </div>
+              {state.duplas.frozen.length === 0 ? (
+                <p className="text-xs text-sky-200/60">
+                  Ninguém congelado no momento. Quem perde vem para cá até confirmar retorno.
+                </p>
+              ) : (
+                state.duplas.frozen.map((person) => (
+                  <div
+                    key={person.id}
+                    className="rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-sm bg-neutral-950/80 border border-sky-500/30"
+                  >
+                    <span className="font-medium text-sky-100">{person.name}</span>
+                    {isAdmin && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => unfreezeDuplaPlayer(person)}
+                          className="px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 text-neutral-950 font-bold text-xs flex items-center gap-1"
+                        >
+                          <Play className="w-3 h-3" /> Voltar p/ Fila
+                        </button>
+                        <button
+                          title="Remover de congelados"
+                          onClick={() => removeFrozenDupla(person)}
                           className="p-1 text-neutral-400 hover:text-red-400"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -602,11 +789,11 @@ export default function App() {
                           Vitória {side}
                         </button>
                         <button
-                          title="Remover da quadra"
+                          title="Remover da quadra e congelar"
                           onClick={() => clearQuartetoCourt(side)}
-                          className="px-2.5 rounded-lg bg-neutral-800 hover:bg-red-950 text-neutral-400 hover:text-red-300"
+                          className="px-2.5 rounded-lg bg-neutral-800 hover:bg-sky-950 text-neutral-400 hover:text-sky-300"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Snowflake className="w-4 h-4" />
                         </button>
                       </div>
                     )}
@@ -700,7 +887,7 @@ export default function App() {
 
             {/* Listas H e M */}
             <div className="space-y-3">
-              {/* Lista Mulheres primeiro (já que sempre uma mulher chama) */}
+              {/* Lista Mulheres */}
               <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 space-y-2.5">
                 <h4 className="text-xs font-extrabold text-amber-400 uppercase tracking-wide">
                   ♀ Lista Mulheres ({state.quarteto.womenQueue.length})
@@ -744,6 +931,13 @@ export default function App() {
                               </option>
                             ))}
                           </select>
+                          <button
+                            title="Congelar"
+                            onClick={() => freezeQuartetPerson('womenQueue', w)}
+                            className="p-1 text-neutral-400 hover:text-sky-400"
+                          >
+                            <Snowflake className="w-4 h-4" />
+                          </button>
                           <button
                             onClick={() => editQuartetPerson('womenQueue', w)}
                             className="p-1 text-neutral-400 hover:text-amber-400"
@@ -799,6 +993,13 @@ export default function App() {
                             ))}
                           </select>
                           <button
+                            title="Congelar"
+                            onClick={() => freezeQuartetPerson('menQueue', m)}
+                            className="p-1 text-neutral-400 hover:text-sky-400"
+                          >
+                            <Snowflake className="w-4 h-4" />
+                          </button>
+                          <button
                             onClick={() => editQuartetPerson('menQueue', m)}
                             className="p-1 text-neutral-400 hover:text-amber-400"
                           >
@@ -816,6 +1017,59 @@ export default function App() {
                   ))
                 )}
               </div>
+            </div>
+
+            {/* SEÇÃO CONGELADOS — QUARTETO */}
+            <div className="bg-sky-950/30 border border-sky-500/40 rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-extrabold text-sky-400 flex items-center gap-1.5 uppercase tracking-wide">
+                  <Snowflake className="w-4 h-4" /> Congelados — Quarteto ({state.quarteto.frozen.length})
+                </h3>
+                {isAdmin && state.quarteto.frozen.length > 0 && (
+                  <button
+                    onClick={unfreezeAllQuarteto}
+                    className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-sky-500 text-neutral-950 hover:bg-sky-400"
+                  >
+                    Voltar todos
+                  </button>
+                )}
+              </div>
+              {state.quarteto.frozen.length === 0 ? (
+                <p className="text-xs text-sky-200/60">
+                  Ninguém congelado no momento. Quem perde vem para cá até confirmar retorno.
+                </p>
+              ) : (
+                state.quarteto.frozen.map((person) => (
+                  <div
+                    key={person.id}
+                    className="rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-sm bg-neutral-950/80 border border-sky-500/30"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">
+                        {person.gender === 'F' ? '♀ M' : '♂ H'}
+                      </span>
+                      <span className="font-medium text-sky-100">{person.name}</span>
+                    </div>
+                    {isAdmin && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => unfreezeQuartetPerson(person)}
+                          className="px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 text-neutral-950 font-bold text-xs flex items-center gap-1"
+                        >
+                          <Play className="w-3 h-3" /> Voltar p/ Fila
+                        </button>
+                        <button
+                          title="Remover de congelados"
+                          onClick={() => removeFrozenQuarteto(person)}
+                          className="p-1 text-neutral-400 hover:text-red-400"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
 
             {/* Regras Quarteto */}
